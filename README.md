@@ -8,4 +8,4 @@ Play through a year in 5-minute steps, inject faults (pipe burst, pump wear, tan
 - Built with three.js r128 (MIT, bundled in `js/`). All textures are drawn in code; no external assets.
 - Simplified in-browser version of the project's Python digital twin (`rwedge/sim.py`). Drift and fault rates are typical values for low-cost sensors, not field measurements.
 
-Summer Internship Phase I project, Department of ECE, RV College of Engineering, 2026. Pavan G (1RV23EC092) and S. Vighnajit (1RV22EI043). Guide: Dr. Tabitha Janumala. Mentor: Prathibha Kantanavar.
+Summer Internship Phase I project, Department of ECE, RV College of Engineering, 2026. Pavan G (1RV23EC092). Guide: Dr. Tabitha Janumala. Mentor: Prathibha Kantanavar.
