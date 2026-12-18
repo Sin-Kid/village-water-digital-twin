@@ -70,7 +70,7 @@ h2{font:600 15px Archivo,sans-serif;margin:0;color:var(--mute)}
 <body>
 <header>
   <h1>Village water digital twin</h1>
-  <p>A live 3D copy of one village scheme. Play the year, break things, and watch the self-calibrating sensors catch it.</p>
+  <p>A live 3D copy of one village scheme. Play the year, break things, and watch the self-calibrating sensors catch it. Self-calibration uses a two-state Kalman filter (bias and drift rate) updated by the monthly field test.</p>
 </header>
 
 <div class="main">
@@ -152,11 +152,26 @@ function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1
 function median(a){if(!a.length)return 0;const b=[...a].sort((x,y)=>x-y),m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2}
 function theilSen(p){const s=[];for(let i=0;i<p.length;i++)for(let j=i+1;j<p.length;j++)if(p[j].d!==p[i].d)s.push((p[j].v-p[i].v)/(p[j].d-p[i].d));return median(s)}
 
+/* Two-state Kalman filter for sensor drift: state [b, r] = bias and drift rate (per day).
+   Same filter as the report's DriftKF (and the ESP32 C version); time is in days. */
+class DriftKF{
+  constructor(sb,sr,qb,qr){this.b=0;this.r=0;this.P=[[sb*sb,0],[0,sr*sr]];this.t=0;this.qb=qb;this.qr=qr}
+  predict(t){const dt=t-this.t;if(dt<=0)return;const P=this.P;
+    this.b+=dt*this.r;
+    const p00=P[0][0],p01=P[0][1],p10=P[1][0],p11=P[1][1];
+    P[0][0]=p00+dt*(p01+p10)+dt*dt*p11+this.qb*dt;P[0][1]=p01+dt*p11;P[1][0]=p10+dt*p11;P[1][1]=p11+this.qr*dt;this.t=t}
+  update(t,z,R){this.predict(t);const P=this.P,S=P[0][0]+R,K0=P[0][0]/S,K1=P[1][0]/S,e=z-this.b;
+    this.b+=K0*e;this.r+=K1*e;
+    const p00=P[0][0],p01=P[0][1],p10=P[1][0],p11=P[1][1];
+    P[0][0]=p00-K0*p00;P[0][1]=p01-K0*p01;P[1][0]=p10-K1*p00;P[1][1]=p11-K1*p01}
+  at(t){return this.b+this.r*(t-this.t)}
+}
+
 function newSim(){
   const S={k:0,rng:mulberry(20261128),events:[],ei:0,hist:[],tests:[],
     level:2.4,want:true,on:false,eta:1,wearK:-1,failUntil:-1,leakUntil:-1,contamUntil:-1,outUntil:-1,schedOut:[-1,-1],
     storm:0,rainy:false,pat:[4,12],pHoff:0,driftMult:1,tdsGain:1,foul:0,
-    offEst:0,offRate:0,offK:0,gEst:1,gRate:0,cleanDay:0,mins:[],nightMin:99,foulEst:0,
+    kfPH:new DriftKF(0.1,0.005,1e-5,5e-7),kfTDS:new DriftKF(0.05,0.001,1e-6,1e-9),cleanDay:0,mins:[],nightMin:99,foulEst:0,
     baseRatio:0,ratio:0,ratioN:0,lvl1:null,leakFlag:false,testNow:false,
     v:{}};
   return S;
@@ -213,14 +228,14 @@ function step(S){
   if((day%30===12&&m===120)||S.testNow){
     S.testNow=false;
     const kitpH=pH+0.08*gauss(r), kitT=tds*(1+0.03*gauss(r));
-    const obs=pHr-kitpH, g=tdsr/kitT;
-    if(S.tests.length){const dk=k-S.offK;S.offRate=0.5*S.offRate+0.5*(obs-S.offEst)/dk;S.gRate=0.5*S.gRate+0.5*(g-S.gEst)/dk;}
-    S.offEst=obs;S.gEst=g;S.offK=k;
+    const t=k/SPD; // days
+    S.kfPH.update(t,pHr-kitpH,0.08*0.08);            // z = sensor - pen reading
+    S.kfTDS.update(t,Math.log(tdsr/kitT),0.03*0.03); // same filter on log-gain
     S.foul=0;S.cleanDay=day;S.mins=[];S.foulEst=0; // operator wipes the turbidity window
     S.tests.push(k);
   }
-  const dk=k-S.offK;
-  const pHc=pHr-(S.offEst+S.offRate*dk), tdsc=tdsr/(S.gEst+S.gRate*dk);
+  const tn=k/SPD;
+  const pHc=pHr-S.kfPH.at(tn), tdsc=tdsr/Math.exp(S.kfTDS.at(tn)); // keeps following the drift between tests
   // turbidity: Theil-Sen trend of nightly minimum since last cleaning
   if(hr>=1&&hr<4)S.nightMin=Math.min(S.nightMin,turbr);
   if(m===48){S.mins.push({d:day,v:S.nightMin});S.nightMin=99;
